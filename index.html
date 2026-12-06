@@ -239,8 +239,8 @@ async function renderProfiles(box){
     if(!box.isConnected)return;
     if(!syncedAt){box.textContent='학생 신상 정보 동기화를 기다리고 있습니다.';return;}
     const rows=profiles.filter(p=>!profileScope||p.classId===profileScope||p.classId.startsWith(profileScope+'/'));
-    box.innerHTML=table(['반','이름','학교','거주지','학생 연락처','보호자 연락처'],
-      rows.map(p=>[label(p.classId),p.name,p.school,p.area,p.phone,p.guardianPhone]));
+    box.innerHTML='<p class="muted">출석부 기준 '+rows.length+'명 · 원본에 없는 정보는 —로 표시합니다.</p>'+table(['반','교적번호','이름','학년','성별','생년월일','학교','거주지','주소','학생 연락처','보호자 성함','보호자 연락처'],
+      rows.map(p=>[label(p.classId),p.memberId,p.name,p.grade,p.gender,p.birthDate,p.school,p.area,p.address,p.phone,p.guardianName,p.guardianPhone]));
   }catch(e){if(box.isConnected)box.textContent=e.message;}
 }
 let homeWeek='';
