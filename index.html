@@ -302,11 +302,11 @@ async function renderHomeNewcomers(box){
   }catch(e){if(box.isConnected)box.querySelector('p').textContent=e.message;}
 }
 
-const navGlyphs={'홈':'⌂','출석':'✓','통계':'▥','셀모임일지':'▤','학생 신상 정보':'☷','새친구':'✦','관리':'⚙'};
+const navGlyphs={'홈':'⌂','출결 입력':'✓','출석 통계':'▥','기타 통계':'☷','셀모임일지':'▤','학생 신상 정보':'☷','새친구':'✦','관리':'⚙'};
 function render(){
   clearTimeout(attendanceTimer);
   const hasClasses=availableClasses().length>0;
-  const names=['홈',...(hasClasses?['출석']:[]),...(statRoles.includes(user.role)?['통계']:[]),...(hasClasses?['셀모임일지']:[]),...(statRoles.includes(user.role)?['학생 신상 정보']:[]),...(newcomerRoles.includes(user.role)?['새친구']:[]),...(user.role==='admin'?['관리']:[])];
+  const names=['홈',...(hasClasses?['출결 입력']:[]),...(statRoles.includes(user.role)?['출석 통계','기타 통계']:[]),...(hasClasses?['셀모임일지']:[]),...(statRoles.includes(user.role)?['학생 신상 정보']:[]),...(newcomerRoles.includes(user.role)?['새친구']:[]),...(user.role==='admin'?['관리']:[])];
   const nav=names.map(n=>'<button data-view="'+n+'"'+(view===n?' aria-current="page"':'')+'><span class="nav-glyph" aria-hidden="true">'+navGlyphs[n]+'</span>'+n+'</button>').join('');
   const status=error?'<p class="msg">'+safe(error)+'</p>':!data?'<p class="muted">출석부를 불러오는 중입니다.</p>':!data.connected?'<p class="muted">Google 출석부 연결을 기다리고 있습니다.</p>':'';
   let content='';
@@ -315,7 +315,7 @@ function render(){
   const activeClass=classes.find(c=>c.id===selected);
   const editableDates=attendanceDates(activeClass?[activeClass]:classes);
   const activeWeek=editableDates.includes(week)?week:editableDates[0];
-  if(view==='출석'){
+  if(view==='출결 입력'){
     const weekPicker=editableDates.length?'<label>주차<select id="week">'+editableDates.map(d=>'<option'+(d===activeWeek?' selected':'')+'>'+safe(d)+'</option>').join('')+'</select></label>':'';
     content='<section class="panel"><div class="bar">'+picker()+weekPicker+'</div>'+status+
       (data?.connected?(activeClass?(activeWeek?'<div id="attendance-editor">불러오는 중입니다.</div>':'<p class="muted">조회할 수 있는 출석 주차가 없습니다.</p>'):
@@ -323,7 +323,7 @@ function render(){
   }
   if(view==='학생 신상 정보'&&statRoles.includes(user.role))content='<section class="panel">'+picker()+'<div id="profiles" class="muted">불러오는 중입니다.</div></section>';
   if(view==='셀모임일지') content=(user.role==='executive'?'':'<section class="panel"><h2>일지 작성</h2><form id="report-form"><div class="formgrid">'+'<div class="bar" id="report-scope"></div><input type="hidden" name="classId">'+'<label>모임 주차<select name="date" required>'+reportWeeks().map((d,i)=>'<option value="'+d+'">'+d+(i===0?' (이번 주)':'')+'</option>').join('')+'</select></label></div><label>나눔과 특이사항<textarea name="notes" maxlength="2000"></textarea></label><label>기도제목<textarea name="prayer" maxlength="1500"></textarea></label><button class="primary">일지 저장</button><div class="msg" id="report-msg"></div></form></section>')+'<section class="panel"><h2>작성한 일지</h2><div id="reports"></div></section>';
-  if(view==='통계')content='<section class="panel" id="statistics"></section>';
+  if(['출석 통계','기타 통계'].includes(view))content='<section class="panel" id="statistics"></section>';
   if(view==='새친구')content='<section class="panel" id="newcomers"></section>';
   if(view==='관리') content='<section class="panel" id="management-menu"></section><div id="management-extra"></div><section class="panel" data-member><h2>회원 등록·권한 배정</h2><p class="muted">교사의 이름과 PIN을 입력하고 직책과 담당 범위를 선택하세요.</p><form id="staff-form"><div class="formgrid"><label>교사 이름<input name="name" maxlength="40" required></label><input name="accountId" type="hidden"><label>직책<select name="role">'+Object.entries(roleNames).map(([id,name])=>'<option value="'+id+'"'+(id==='teacher'?' selected':'')+'>'+name+'</option>').join('')+'</select></label><div class="bar" id="staff-scope"></div><input type="hidden" name="classId"><label>교사 PIN<input name="pin" type="password" inputmode="numeric" pattern="[0-9]{8,12}" required></label></div><button type="submit" class="primary">교사 저장</button> <button type="button" id="staff-cancel" class="quiet" hidden>수정 취소</button><div class="msg" id="staff-msg"></div></form></section><section class="panel" data-member><div class="section-head"><h2>등록 회원</h2><label>직책<select id="staff-role-filter"></select></label></div><div id="staff-pin-editor"></div><div id="staff"></div></section>';
   const scope=[roleNames[user.role],statRoles.includes(user.role)?'전체 마을':user.role==='worship'?user.classId:label(user.classId)].filter(Boolean).join(' · ');
@@ -339,7 +339,7 @@ function render(){
   if(currentMenu&&currentMenu.offsetLeft+currentMenu.offsetWidth>menu.clientWidth)menu.scrollLeft=currentMenu.offsetLeft;
   app.querySelectorAll('[data-view]').forEach(b=>b.onclick=()=>{
     view=b.dataset.view;
-    if(view==='출석'&&statRoles.includes(user.role)&&!classes.some(c=>c.id===selected))selected=initialAttendanceClass();
+    if(view==='출결 입력'&&statRoles.includes(user.role)&&!classes.some(c=>c.id===selected))selected=initialAttendanceClass();
     render();
     refreshVisibleRoster();
   });
@@ -355,7 +355,7 @@ function render(){
   const statsBox=document.querySelector('#statistics');
   if(statsBox)renderStats(statsBox);
   if(w)w.onchange=()=>{week=w.value;render();};
-  if(view==='출석'&&activeClass&&activeWeek&&data?.connected) renderAttendance(activeClass,activeWeek);
+  if(view==='출결 입력'&&activeClass&&activeWeek&&data?.connected) renderAttendance(activeClass,activeWeek);
   if(view==='관리')renderManagement();
   if(view==='셀모임일지') configure('report',results=>results.length?results.map((r,i)=>
     '<article class="report" data-report="'+i+'"><strong>'+safe(r.date)+' · '+safe(label(r.class_id))+'</strong><span class="muted"> · '+safe(r.author)+'</span><p>'+safe(r.notes)+'</p>'+
@@ -372,18 +372,18 @@ function render(){
   ).join(''):'<p class="muted">작성된 일지가 없습니다.</p>');
 }
 let attendanceTimer, rosterRefreshing=false;
-const liveRosterViews=new Set(['홈','출석','통계','학생 신상 정보']);
+const liveRosterViews=new Set(['홈','출결 입력','출석 통계','기타 통계','학생 신상 정보']);
 async function refreshVisibleRoster(){
   if(!user||rosterRefreshing||document.hidden||!liveRosterViews.has(view))return;
   const sessionUser=user, page=view;
-  const editing=()=>page==='출석'&&(document.querySelector('#attendance-editor [data-dirty=true]')||document.activeElement?.matches('select'));
+  const editing=()=>page==='출결 입력'&&(document.querySelector('#attendance-editor [data-dirty=true]')||document.activeElement?.matches('select'));
   if(editing())return;
   rosterRefreshing=true;
   try{
     const updated=await api('roster',undefined,true);
     if(user!==sessionUser||view!==page||editing())return;
     const changed=JSON.stringify(classes)!==JSON.stringify(updated.classes)||error||!data;
-    const newWeek=page==='출석'&&document.querySelector('#week option')?.value!==attendanceDates(updated.classes)[0];
+    const newWeek=page==='출결 입력'&&document.querySelector('#week option')?.value!==attendanceDates(updated.classes)[0];
     if(page==='홈'){
       const home=document.querySelector('#home-attendance');
       if(home?.contains(document.activeElement))return;
@@ -398,7 +398,7 @@ async function refreshVisibleRoster(){
       if(user!==sessionUser||view!==page||!panel?.isConnected)return;
       storedProfiles=profiles.profiles;
       renderProfiles(panel);
-    }else if(page==='통계'){
+    }else if(['출석 통계','기타 통계'].includes(page)){
       const panel=document.querySelector('#statistics');
       if(panel&&!panel.contains(document.activeElement))renderStats(panel);
     }else if(changed||newWeek)render();
@@ -816,9 +816,10 @@ async function renderNewcomers(box,deletedId=''){
   }catch(e){if(list.isConnected)list.textContent=e.message;}
 }
 const statRoles=['admin','executive'];
-const statPages={attendance:'출석통계',weeklyAbsence:'이번 주 결석자',absence:'장결자',awards:'개근·정근',trend:'전체 출석 인원',school:'학교별 분류',area:'거주지별 분류',birthday:'생일'};
+const statPages={attendance:'주차별 출석 인원',weeklyAbsence:'이번 주 결석자',absence:'장결자',awards:'개근·정근',trend:'전체 출석 인원',school:'학교별 분류',area:'거주지별 분류',birthday:'생일'};
 const statBands={'':'전체','4-6':'4주 ~ 6개월','6-12':'6개월 ~ 1년','12-24':'1년 ~ 2년','24+':'2년 이상'};
-let statPage='attendance';
+const statGroups={'출석 통계':['trend','attendance','weeklyAbsence','absence'],'기타 통계':['school','area','birthday','awards']};
+const statSelections={'출석 통계':'trend','기타 통계':'school'};
 const statFilters={attendance:{},weeklyAbsence:{},absence:{},awards:{duration:'1',kind:'perfect'},trend:{length:'8'},school:{},area:{},birthday:{}};
 const statOptions=(values,current)=>values.map(([value,label])=>'<option value="'+safe(value)+'"'+(value===current?' selected':'')+'>'+safe(label)+'</option>').join('');
 const statSelect=(title,id,values,current)=>'<label>'+title+'<select data-stat-filter="'+id+'">'+statOptions(values,current)+'</select></label>';
@@ -969,12 +970,14 @@ function localStatistics(mode,filter){
   return {rows:filtered,options,counts};
 }
 function renderStats(box,embedded=''){
-  const mode=embedded||statPage;
-  box.innerHTML=(embedded?'':'<div class="subnav" aria-label="통계 메뉴">'+Object.entries(statPages).map(([key,title])=>
-    '<button class="'+(key===statPage?'primary':'quiet')+'" data-stat-page="'+key+'" aria-pressed="'+(key===statPage)+'">'+title+'</button>').join('')+'</div>')+
+  const group=statGroups[view]||statGroups['출석 통계'];
+  const selectedPage=group.includes(statSelections[view])?statSelections[view]:group[0];
+  const mode=embedded||selectedPage;
+  box.innerHTML=(embedded?'':'<div class="subnav" aria-label="'+safe(view)+' 메뉴">'+group.map(key=>[key,statPages[key]]).map(([key,title])=>
+    '<button class="'+(key===selectedPage?'primary':'quiet')+'" data-stat-page="'+key+'" aria-pressed="'+(key===selectedPage)+'">'+title+'</button>').join('')+'</div>')+
     '<h2>'+statPages[mode]+'</h2><div class="bar filter-strip" id="stat-filters"></div><div id="stat-results" aria-live="polite">불러오는 중입니다.</div>';
   box.querySelectorAll('[data-stat-page]').forEach(button=>button.onclick=()=>{
-    statPage=button.dataset.statPage;
+    statSelections[view]=button.dataset.statPage;
     renderStats(box);
   });
   const filter=statFilters[mode], controls=box.querySelector('#stat-filters');
