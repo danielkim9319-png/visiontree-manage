@@ -816,10 +816,10 @@ async function renderNewcomers(box,deletedId=''){
   }catch(e){if(list.isConnected)list.textContent=e.message;}
 }
 const statRoles=['admin','executive'];
-const statPages={attendance:'출석통계',absence:'장결자',awards:'개근·정근',trend:'전체 출석 인원',school:'학교별 분류',area:'거주지별 분류',birthday:'생일'};
+const statPages={attendance:'출석통계',weeklyAbsence:'이번 주 결석자',absence:'장결자',awards:'개근·정근',trend:'전체 출석 인원',school:'학교별 분류',area:'거주지별 분류',birthday:'생일'};
 const statBands={'':'전체','4-6':'4주 ~ 6개월','6-12':'6개월 ~ 1년','12-24':'1년 ~ 2년','24+':'2년 이상'};
 let statPage='attendance';
-const statFilters={attendance:{},absence:{},awards:{duration:'1',kind:'perfect'},trend:{length:'8'},school:{},area:{},birthday:{}};
+const statFilters={attendance:{},weeklyAbsence:{},absence:{},awards:{duration:'1',kind:'perfect'},trend:{length:'8'},school:{},area:{},birthday:{}};
 const statOptions=(values,current)=>values.map(([value,label])=>'<option value="'+safe(value)+'"'+(value===current?' selected':'')+'>'+safe(label)+'</option>').join('');
 const statSelect=(title,id,values,current)=>'<label>'+title+'<select data-stat-filter="'+id+'">'+statOptions(values,current)+'</select></label>';
 const statVillages=[['','전체'],['1마을','1마을'],['2마을','2마을'],['3마을','3마을']];
@@ -844,8 +844,37 @@ function statArea(raw){
   const tokens=String(raw||'').trim().split(/[\s,()]+/).filter(token=>/^[가-힣0-9·]+[동읍면]$/.test(token));
   return tokens.at(-1)||'';
 }
+function weeklyAbsenceStatistics(source,filter,today){
+  const dates=[...new Set(source.flatMap(item=>item.dates.map(statIso)).filter(date=>date&&date<=today))].sort();
+  const date=dates.includes(filter.date)?filter.date:dates.at(-1)||'';
+  const previousDate=date?statShift(date,0,-7):'';
+  const scope=filter.classId||'';
+  const keyword=String(filter.q||'').trim().replace(/\s/g,'').toLowerCase();
+  const rows=[],uncheckedClasses=[];
+  let pending=0;
+  const wasPresent=mark=>statPresent(mark)||mark==='온';
+  const scoped=source.filter(item=>!scope||item.id===scope||item.id.startsWith(scope+'/'));
+  for(const item of scoped){
+    const isoDates=item.dates.map(statIso);
+    const current=isoDates.indexOf(date),previous=isoDates.indexOf(previousDate);
+    if(current<0||previous<0)continue;
+    let priorAttendees=0;
+    for(const student of item.students){
+      if(!wasPresent(student.attendance[previous]))continue;
+      priorAttendees++;
+      if(keyword&&!student.name.replace(/\s/g,'').toLowerCase().includes(keyword))continue;
+      const mark=student.attendance[current]||'';
+      if(!statComparable(mark)&&mark!=='온'&&mark!=='모두예배')pending++;
+      if(statAbsent(mark))rows.push({name:student.name,classId:item.id,previousMark:student.attendance[previous],mark});
+    }
+    if(priorAttendees&&item.students.length&&item.students.every(student=>statAbsent(student.attendance[current])))uncheckedClasses.push(item.id);
+  }
+  rows.sort((a,b)=>a.classId.localeCompare(b.classId,'ko',{numeric:true})||a.name.localeCompare(b.name,'ko'));
+  return {dates,date,previousDate,hasPrevious:dates.includes(previousDate),classes:source.map(item=>item.id),rows,pending,uncheckedClasses};
+}
 function localStatistics(mode,filter){
   const today=newcomerToday();
+  if(mode==='weeklyAbsence')return weeklyAbsenceStatistics(classes,filter,today);
   const village=filter.village||'';
   const scoped=classes.filter(item=>!village||item.id.startsWith(village+'/'));
   const seen=new Set(),dates=[];
@@ -942,6 +971,15 @@ function renderStats(box,embedded=''){
   const filter=statFilters[mode], controls=box.querySelector('#stat-filters');
   const result=box.querySelector('#stat-results');
   let pending;
+  if(mode==='weeklyAbsence'){
+    controls.insertAdjacentHTML('beforeend','<label>이름 검색<input id="weekly-absence-query" type="search" maxlength="100" value="'+safe(filter.q||'')+'"></label>');
+    controls.querySelector('#weekly-absence-query').oninput=event=>{
+      filter.q=event.target.value;
+      clearTimeout(pending);
+      pending=setTimeout(load,250);
+    };
+    controls.insertAdjacentHTML('afterend','<p class="muted">지난주 출석·지각·온라인 → 이번 주 결석·무단결석인 학생입니다. 선택한 주일의 정확히 1주 전과 비교하며, 이번 주 미입력·모두예배는 결석자에 포함하지 않습니다. 기본 조회 주차는 매주 자동으로 바뀝니다.</p>');
+  }
   if(mode==='awards'){
     const year=Number(newcomerToday().slice(0,4));
     filter.year ||= String(year);
@@ -976,20 +1014,42 @@ function renderStats(box,embedded=''){
   let latest=0;
   async function load(){
     const request=++latest;
-    const needsProfiles=mode!=='attendance'&&mode!=='trend'&&mode!=='awards';
+    const needsProfiles=!['attendance','weeklyAbsence','trend','awards'].includes(mode);
     const localReady=classes.length&&(!needsProfiles||Array.isArray(storedProfiles));
     if(!localReady)result.textContent='불러오는 중입니다.';
     try{
       let payload;
+      if(mode==='weeklyAbsence'&&!classes.length){
+        const loaded=await api('roster');
+        if(!result.isConnected||request!==latest)return;
+        data=loaded;classes=loaded.classes||[];
+      }
       if(classes.length&&needsProfiles&&!Array.isArray(storedProfiles)&&user.role==='admin'){
         const loaded=await api('student-profiles');
         if(!result.isConnected||request!==latest)return;
         storedProfiles=loaded.profiles||[];
       }
-      if(!['absence','awards'].includes(mode)&&classes.length&&(!needsProfiles||Array.isArray(storedProfiles)))payload=localStatistics(mode,filter);
+      if(mode==='weeklyAbsence'||(!['absence','awards'].includes(mode)&&classes.length&&(!needsProfiles||Array.isArray(storedProfiles))))payload=localStatistics(mode,filter);
       else payload=await api('statistics?'+new URLSearchParams({mode,...filter}));
       if(!result.isConnected||request!==latest)return;
-      if(mode==='awards'){
+      if(mode==='weeklyAbsence'){
+        const format=date=>date?Number(date.slice(5,7))+'월 '+Number(date.slice(8,10))+'일':'';
+        let scopeControls=controls.querySelector('#weekly-absence-scope');
+        if(!scopeControls){
+          controls.insertAdjacentHTML('afterbegin','<div class="bar" id="weekly-absence-scope"></div><label>조회 주차<select data-stat-filter="date"></select></label>');
+          scopeControls=controls.querySelector('#weekly-absence-scope');
+        }
+        const weekSelect=controls.querySelector('[data-stat-filter="date"]');
+        weekSelect.innerHTML=statOptions([['','이번 주'+(payload.dates.length?' · '+format(payload.dates.at(-1)):'' )],...payload.dates.toReversed().map(d=>[d,format(d)])],filter.date||'');
+        mountClassPicker(scopeControls,payload.classes,filter.classId||'',3,scope=>{filter.classId=scope;load();},0,true);
+        if(!payload.date){result.innerHTML='<p class="muted">조회할 출결 주차가 없습니다.</p>';return;}
+        if(!payload.hasPrevious){result.innerHTML='<p class="muted">'+safe(format(payload.previousDate))+' 출결 기록이 없어 비교할 수 없습니다.</p>';return;}
+        const counts=['1마을','2마을','3마을'].map(village=>village+' '+payload.rows.filter(row=>row.classId.startsWith(village+'/')).length+'명').join(' · ');
+        const caution=payload.uncheckedClasses.length?'<p class="msg">전원 결석으로 표시된 반: '+safe(payload.uncheckedClasses.map(id=>label(id)+(classTeachers[id]?' ('+classTeachers[id]+')':'')).join(', '))+'. 실제 전원 결석인지 출석 입력 누락인지 확인해 주세요.</p>':'';
+        result.innerHTML='<p>'+safe(format(payload.previousDate)+' 출석 → '+format(payload.date)+' 결석')+'</p><p><strong>'+payload.rows.length+'명</strong> · '+safe(counts)+'</p>'+caution+
+          (payload.pending?'<p class="muted">지난주 출석자 중 이번 주 출결 미입력 '+payload.pending+'명은 집계에서 제외했습니다.</p>':'')+
+          (payload.rows.length?table(['이름','반','담임 교사','지난주','이번 주'],payload.rows.map(row=>[row.name,label(row.classId),classTeachers[row.classId]||'',markLabels[row.previousMark]||(row.previousMark==='온'?'온라인':row.previousMark),markLabels[row.mark]])):'<p class="muted">해당 학생이 없습니다.</p>');
+      }else if(mode==='awards'){
         const note=payload.availableVillages.length?'집계 대상 '+payload.availableVillages.join(', ')+' · '+payload.through+' 기준':'선택한 기간의 출결 이력이 없습니다.';
         result.innerHTML='<p>'+safe(note)+'</p><p><strong>'+payload.rows.length+'명</strong></p>'+
           (payload.rows.length?table(['이름','반',...payload.years.map(y=>y+'년 결석')],payload.rows.map(r=>[r.name,label(r.classId),...r.annual.map((n,i)=>n+'회'+(n?' · '+((r.absentDates||[])[i]||[]).join(', '):' · 결석 없음'))])):'<p>해당 학생이 없습니다.</p>');
@@ -1237,3 +1297,4 @@ async function renderTeacherDirectory(panel,notice='',query=''){
 boot();
 if('serviceWorker' in navigator)addEventListener('load',()=>navigator.serviceWorker.register('sw.js').catch(()=>{}));
 </script></body></html>
+
