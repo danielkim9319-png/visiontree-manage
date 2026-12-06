@@ -844,6 +844,15 @@ function statArea(raw){
   const tokens=String(raw||'').trim().split(/[\s,()]+/).filter(token=>/^[가-힣0-9·]+[동읍면]$/.test(token));
   return tokens.at(-1)||'';
 }
+function weeklyAbsenceContacts(rows,profiles){
+  const key=row=>row.classId+'\n'+String(row.name||'').replace(/\s/g,'');
+  const byStudent=new Map();
+  for(const profile of profiles||[]){
+    const id=key(profile);
+    byStudent.set(id,byStudent.has(id)?null:profile);
+  }
+  return rows.map(row=>({...row,phone:byStudent.get(key(row))?.phone||''}));
+}
 function weeklyAbsenceStatistics(source,filter,today){
   const dates=[...new Set(source.flatMap(item=>item.dates.map(statIso)).filter(date=>date&&date<=today))].sort();
   const date=dates.includes(filter.date)?filter.date:dates.at(-1)||'';
@@ -1018,11 +1027,20 @@ function renderStats(box,embedded=''){
     const localReady=classes.length&&(!needsProfiles||Array.isArray(storedProfiles));
     if(!localReady)result.textContent='불러오는 중입니다.';
     try{
-      let payload;
+      let payload,weeklyContactIssue='';
       if(mode==='weeklyAbsence'&&!classes.length){
         const loaded=await api('roster');
         if(!result.isConnected||request!==latest)return;
         data=loaded;classes=loaded.classes||[];
+      }
+      if(mode==='weeklyAbsence'&&user.role==='admin'&&!Array.isArray(storedProfiles)){
+        try{
+          const loaded=await api('student-profiles');
+          if(!result.isConnected||request!==latest)return;
+          storedProfiles=loaded.profiles||[];
+        }catch{
+          weeklyContactIssue='학생 연락처를 불러오지 못했습니다. 잠시 후 다시 확인해 주세요.';
+        }
       }
       if(classes.length&&needsProfiles&&!Array.isArray(storedProfiles)&&user.role==='admin'){
         const loaded=await api('student-profiles');
@@ -1044,11 +1062,14 @@ function renderStats(box,embedded=''){
         mountClassPicker(scopeControls,payload.classes,filter.classId||'',3,scope=>{filter.classId=scope;load();},0,true);
         if(!payload.date){result.innerHTML='<p class="muted">조회할 출결 주차가 없습니다.</p>';return;}
         if(!payload.hasPrevious){result.innerHTML='<p class="muted">'+safe(format(payload.previousDate))+' 출결 기록이 없어 비교할 수 없습니다.</p>';return;}
+        const showContacts=user.role==='admin';
+        const contactRows=showContacts?weeklyAbsenceContacts(payload.rows,storedProfiles):payload.rows;
         const counts=['1마을','2마을','3마을'].map(village=>village+' '+payload.rows.filter(row=>row.classId.startsWith(village+'/')).length+'명').join(' · ');
         const caution=payload.uncheckedClasses.length?'<p class="msg">전원 결석으로 표시된 반: '+safe(payload.uncheckedClasses.map(id=>label(id)+(classTeachers[id]?' ('+classTeachers[id]+')':'')).join(', '))+'. 실제 전원 결석인지 출석 입력 누락인지 확인해 주세요.</p>':'';
         result.innerHTML='<p>'+safe(format(payload.previousDate)+' 출석 → '+format(payload.date)+' 결석')+'</p><p><strong>'+payload.rows.length+'명</strong> · '+safe(counts)+'</p>'+caution+
           (payload.pending?'<p class="muted">지난주 출석자 중 이번 주 출결 미입력 '+payload.pending+'명은 집계에서 제외했습니다.</p>':'')+
-          (payload.rows.length?table(['이름','반','담임 교사','지난주','이번 주'],payload.rows.map(row=>[row.name,label(row.classId),classTeachers[row.classId]||'',markLabels[row.previousMark]||(row.previousMark==='온'?'온라인':row.previousMark),markLabels[row.mark]])):'<p class="muted">해당 학생이 없습니다.</p>');
+          (weeklyContactIssue?'<p class="msg">'+safe(weeklyContactIssue)+'</p>':'')+
+          (payload.rows.length?table(['이름','반','담임 교사',...(showContacts?['학생 연락처']:[]),'지난주','이번 주'],contactRows.map(row=>[row.name,label(row.classId),classTeachers[row.classId]||'',...(showContacts?[weeklyContactIssue?'조회 실패':row.phone||'미등록']:[]),markLabels[row.previousMark]||(row.previousMark==='온'?'온라인':row.previousMark),markLabels[row.mark]])):'<p class="muted">해당 학생이 없습니다.</p>');
       }else if(mode==='awards'){
         const note=payload.availableVillages.length?'집계 대상 '+payload.availableVillages.join(', ')+' · '+payload.through+' 기준':'선택한 기간의 출결 이력이 없습니다.';
         result.innerHTML='<p>'+safe(note)+'</p><p><strong>'+payload.rows.length+'명</strong></p>'+
