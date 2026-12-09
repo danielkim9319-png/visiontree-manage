@@ -816,11 +816,11 @@ async function renderNewcomers(box,deletedId=''){
   }catch(e){if(list.isConnected)list.textContent=e.message;}
 }
 const statRoles=['admin','executive'];
-const statPages={attendance:'주차별 출석 인원',weeklyAbsence:'이번 주 결석자',absence:'장결자',awards:'개근·정근',trend:'전체 출석 인원',school:'학교별 분류',area:'거주지별 분류',birthday:'생일'};
+const statPages={attendance:'주차별 출석 인원',weeklyAbsence:'이번 주 결석자',gradeGender:'학년별/성별 출석',absence:'장결자',awards:'개근·정근',trend:'전체 출석 인원',school:'학교별 분류',area:'거주지별 분류',birthday:'생일'};
 const statBands={'':'전체','4-6':'4주 ~ 6개월','6-12':'6개월 ~ 1년','12-24':'1년 ~ 2년','24+':'2년 이상'};
-const statGroups={'출석 통계':['trend','attendance','weeklyAbsence','absence'],'기타 통계':['school','area','birthday','awards']};
+const statGroups={'출석 통계':['trend','attendance','gradeGender','weeklyAbsence','absence'],'기타 통계':['school','area','birthday','awards']};
 const statSelections={'출석 통계':'trend','기타 통계':'school'};
-const statFilters={attendance:{},weeklyAbsence:{},absence:{},awards:{duration:'1',kind:'perfect'},trend:{length:'8'},school:{},area:{},birthday:{}};
+const statFilters={attendance:{},gradeGender:{},weeklyAbsence:{},absence:{},awards:{duration:'1',kind:'perfect'},trend:{length:'8'},school:{},area:{},birthday:{}};
 const statOptions=(values,current)=>values.map(([value,label])=>'<option value="'+safe(value)+'"'+(value===current?' selected':'')+'>'+safe(label)+'</option>').join('');
 const statSelect=(title,id,values,current)=>'<label>'+title+'<select data-stat-filter="'+id+'">'+statOptions(values,current)+'</select></label>';
 const statVillages=[['','전체'],['1마을','1마을'],['2마을','2마을'],['3마을','3마을']];
@@ -882,8 +882,42 @@ function weeklyAbsenceStatistics(source,filter,today){
   rows.sort((a,b)=>a.classId.localeCompare(b.classId,'ko',{numeric:true})||a.name.localeCompare(b.name,'ko'));
   return {dates,date,previousDate,hasPrevious:dates.includes(previousDate),classes:source.map(item=>item.id),rows,pending,uncheckedClasses};
 }
+function gradeGenderStatistics(source,profiles,filter,today){
+  const dates=[...new Set(source.flatMap(item=>item.dates.map(statIso)).filter(date=>date&&date<=today))].sort();
+  const date=dates.includes(filter.date)?filter.date:dates.at(-1)||'';
+  const normalize=value=>String(value||'').replace(/\s/g,'');
+  const profileMap=new Map();
+  for(const profile of profiles||[]){
+    const key=profile.classId+'\n'+normalize(profile.name);
+    profileMap.set(key,profileMap.has(key)?null:profile);
+  }
+  const rows=['고1','고2','고3'].map(grade=>({grade,male:0,female:0,unknown:0,total:0}));
+  const other={grade:'기타',male:0,female:0,unknown:0,total:0};
+  let online=0;
+  for(const item of source){
+    const index=item.dates.map(statIso).indexOf(date);
+    if(index<0)continue;
+    for(const student of item.students){
+      if(student.registered&&student.registered>date)continue;
+      const mark=student.attendance[index];
+      if(!statPresent(mark)&&mark!=='온')continue;
+      const profile=profileMap.get(item.id+'\n'+normalize(student.name));
+      const village=item.id.split('/')[0];
+      const grade={'1마을':'고1','2마을':'고2','3마을':'고3'}[village]||profile?.grade;
+      const row=rows.find(row=>row.grade===grade)||other;
+      const gender=normalize(profile?.gender||student.gender);
+      const key=['남','남자','남성','M','m'].includes(gender)?'male':['여','여자','여성','F','f'].includes(gender)?'female':'unknown';
+      row[key]++;row.total++;
+      if(mark==='온'||mark==='온라인')online++;
+    }
+  }
+  if(other.total)rows.push(other);
+  const totals=rows.reduce((sum,row)=>({male:sum.male+row.male,female:sum.female+row.female,unknown:sum.unknown+row.unknown,total:sum.total+row.total}),{male:0,female:0,unknown:0,total:0});
+  return {dates,date,rows,totals,online};
+}
 function localStatistics(mode,filter){
   const today=newcomerToday();
+  if(mode==='gradeGender')return gradeGenderStatistics(classes,storedProfiles,filter,today);
   if(mode==='weeklyAbsence')return weeklyAbsenceStatistics(classes,filter,today);
   const village=filter.village||'';
   const scoped=classes.filter(item=>!village||item.id.startsWith(village+'/'));
@@ -1031,7 +1065,7 @@ function renderStats(box,embedded=''){
     if(!localReady)result.textContent='불러오는 중입니다.';
     try{
       let payload,weeklyContactIssue='';
-      if(mode==='weeklyAbsence'&&!classes.length){
+      if(['weeklyAbsence','gradeGender'].includes(mode)&&!classes.length){
         const loaded=await api('roster');
         if(!result.isConnected||request!==latest)return;
         data=loaded;classes=loaded.classes||[];
@@ -1050,7 +1084,7 @@ function renderStats(box,embedded=''){
         if(!result.isConnected||request!==latest)return;
         storedProfiles=loaded.profiles||[];
       }
-      if(mode==='weeklyAbsence'||(!['absence','awards'].includes(mode)&&classes.length&&(!needsProfiles||Array.isArray(storedProfiles))))payload=localStatistics(mode,filter);
+      if(['weeklyAbsence','gradeGender'].includes(mode)||(!['absence','awards'].includes(mode)&&classes.length&&(!needsProfiles||Array.isArray(storedProfiles))))payload=localStatistics(mode,filter);
       else payload=await api('statistics?'+new URLSearchParams({mode,...filter}));
       if(!result.isConnected||request!==latest)return;
       if(mode==='weeklyAbsence'){
@@ -1084,6 +1118,18 @@ function renderStats(box,embedded=''){
           load();
         },0,true);
         result.innerHTML=table(['이름','반','출결'],payload.rows.map(r=>[r.name,label(r.classId),markLabels[r.mark]||'미입력']));
+      }else if(mode==='gradeGender'){
+        const format=date=>Number(date.slice(5,7))+'월 '+Number(date.slice(8,10))+'일';
+        controls.innerHTML=statSelect('조회 주차','date',[['','이번 주'+(payload.dates.length?' · '+format(payload.dates.at(-1)):'' )],...payload.dates.toReversed().map(date=>[date,format(date)+' 주일'])],filter.date||'');
+        if(!payload.date){result.innerHTML='<p class="muted">조회할 출결 주차가 없습니다.</p>';return;}
+        const total=payload.totals;
+        const showUnknown=total.unknown>0;
+        result.innerHTML='<p><strong>'+safe(format(payload.date)+' 주일')+'</strong> · 출석 '+total.total+'명</p>'+
+          table(['학년','남학생','여학생',...(showUnknown?['성별 미기재']:[]),'합계'],
+            [...payload.rows.map(row=>[row.grade,row.male+'명',row.female+'명',...(showUnknown?[row.unknown+'명']:[]),row.total+'명']),
+            ['전체',total.male+'명',total.female+'명',...(showUnknown?[total.unknown+'명']:[]),total.total+'명']])+
+          '<p class="muted">출석·지각·온라인을 포함한 인원입니다. 온라인 '+payload.online+'명 · 미입력·모두예배는 제외합니다.</p>'+
+          (showUnknown?'<p class="muted">출석자 중 성별 정보가 없는 '+total.unknown+'명은 성별 미기재로 표시합니다.</p>':'');
       }else if(mode==='trend'){
         renderTrend(result,payload);
       }else{
