@@ -915,6 +915,40 @@ function gradeGenderStatistics(source,profiles,filter,today){
   const totals=rows.reduce((sum,row)=>({male:sum.male+row.male,female:sum.female+row.female,unknown:sum.unknown+row.unknown,total:sum.total+row.total}),{male:0,female:0,unknown:0,total:0});
   return {dates,date,rows,totals,online};
 }
+function categoryStatistics(mode,rows,choice){
+  const groups=new Map();
+  for(const row of rows){
+    const value=String(row[mode]||'').trim();
+    const key=value||'__missing__';
+    if(!groups.has(key))groups.set(key,{key,name:value||'미기재',grades:[0,0,0],other:0,total:0});
+    const group=groups.get(key);
+    const grade=['1마을','2마을','3마을'].indexOf(row.classId.split('/')[0]);
+    if(grade>=0)group.grades[grade]++;else group.other++;
+    group.total++;
+  }
+  const summary=[...groups.values()].sort((a,b)=>(a.key==='__missing__')-(b.key==='__missing__')||b.total-a.total||a.name.localeCompare(b.name,'ko'));
+  const selected=groups.has(choice)?choice:'';
+  return {summary,total:rows.length,selected,options:summary.filter(group=>group.key!=='__missing__').map(group=>group.key),
+    rows:rows.filter(row=>!selected||(String(row[mode]||'').trim()||'__missing__')===selected)};
+}
+function renderCategoryStatistics(box,payload,mode,selectCategory){
+  const title=mode==='school'?'학교':'동네';
+  const summary=payload.summary||[];
+  const selected=summary.find(group=>group.key===payload.selected);
+  const totals=summary.reduce((total,group)=>({grades:total.grades.map((n,i)=>n+group.grades[i]),other:total.other+group.other,total:total.total+group.total}),{grades:[0,0,0],other:0,total:0});
+  const showOther=totals.other>0;
+  const cells=group=>group.grades.map(n=>'<td>'+n+'명</td>').join('')+(showOther?'<td>'+group.other+'명</td>':'')+'<td><strong>'+group.total+'명</strong></td>';
+  box.innerHTML='<p>전체 <strong>'+payload.total+'명</strong> · '+title+' 정보 '+summary.filter(group=>group.key!=='__missing__').length+'개</p>'+
+    '<p class="muted">현재 명단 기준입니다. '+title+' 이름을 선택하면 해당 학생 명단을 확인할 수 있습니다.</p>'+
+    (summary.length?'<div class="scroll"><table><thead><tr><th scope="col">'+title+'</th><th scope="col">고1</th><th scope="col">고2</th><th scope="col">고3</th>'+(showOther?'<th scope="col">기타</th>':'')+'<th scope="col">총 인원</th></tr></thead><tbody>'+
+      summary.map((group,index)=>'<tr><td><button type="button" class="'+(group.key===payload.selected?'primary':'quiet')+'" data-category="'+index+'" aria-pressed="'+(group.key===payload.selected)+'">'+safe(group.name)+'</button></td>'+cells(group)+'</tr>').join('')+
+      '<tr><td><strong>전체</strong></td>'+cells(totals)+'</tr></tbody></table></div>':'<p class="muted">표시할 학생이 없습니다.</p>')+
+    (selected?'<div class="section-head"><h3>'+safe(selected.name)+' 학생 명단 · '+payload.rows.length+'명</h3><button type="button" class="quiet" data-category-all>전체 보기</button></div>'+
+      table(['이름','반','학교','동네'],payload.rows.map(row=>[row.name,label(row.classId),row.school||'미기재',row.area||'미기재'])):'');
+  box.querySelectorAll('[data-category]').forEach(button=>button.onclick=()=>selectCategory(summary[Number(button.dataset.category)].key));
+  const all=box.querySelector('[data-category-all]');
+  if(all)all.onclick=()=>selectCategory('');
+}
 function localStatistics(mode,filter){
   const today=newcomerToday();
   if(mode==='gradeGender')return gradeGenderStatistics(classes,storedProfiles,filter,today);
@@ -990,7 +1024,8 @@ function localStatistics(mode,filter){
   });
   const choice=filter.choice||'';
   const keyword=String(filter.q||'').trim().toLowerCase().slice(0,100);
-  const eligible=rows.filter(row=>!keyword||row.name.toLowerCase().includes(keyword)||String(row.school||'').toLowerCase().includes(keyword));
+  const eligible=rows.filter(row=>!keyword||row.name.toLowerCase().includes(keyword)||String(row.school||'').toLowerCase().includes(keyword)||(mode==='area'&&String(row.area||'').toLowerCase().includes(keyword)));
+  if(['school','area'].includes(mode))return categoryStatistics(mode,eligible,choice);
   const options=mode==='school'||mode==='area'?[...new Set(eligible.map(row=>row[mode]).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'ko')):[];
   const filtered=eligible.filter(row=>{
     if(mode==='absence')return row.band&&(!choice||row.band===choice);
@@ -1037,13 +1072,13 @@ function renderStats(box,embedded=''){
     controls.insertAdjacentHTML('afterend','<p class="muted">선택한 연도까지 매년 개근은 결석 0회, 정근은 연도별 결석 1회 이내이며 선택 기간 중 결석이 한 번 이상 있는 경우입니다. 온라인은 출석 인정에서 제외하여 결석 횟수와 날짜에 포함합니다. 모두예배는 제외하며 미입력 기록이 있는 학생은 판정을 보류합니다.</p>');
   }
   if(mode==='trend')controls.insertAdjacentHTML('beforeend',statSelect('기간','length',['8','12','26','52'].map(n=>[n,'최근 '+n+'주']),filter.length));
-  if(['absence','area','trend'].includes(mode))controls.insertAdjacentHTML('beforeend',statSelect('마을','village',statVillages,filter.village||''));
+  if(['absence','school','area','trend'].includes(mode))controls.insertAdjacentHTML('beforeend',statSelect('마을','village',statVillages,filter.village||''));
   if(mode==='birthday'){
     filter.choice||=newcomerToday().slice(5,7).replace(/^0/,'');
     controls.insertAdjacentHTML('beforeend',statSelect('월','choice',Array.from({length:12},(_,i)=>[String(i+1),(i+1)+'월']),filter.choice));
   }
   if(['absence','school','area','birthday'].includes(mode)){
-    controls.insertAdjacentHTML('beforeend','<label>이름 또는 학교 검색<input id="stat-query" type="search" maxlength="100" value="'+safe(filter.q||'')+'"></label>');
+    controls.insertAdjacentHTML('beforeend','<label>'+ (mode==='area'?'이름 또는 동네 검색':'이름 또는 학교 검색')+'<input id="stat-query" type="search" maxlength="100" value="'+safe(filter.q||'')+'"></label>');
     controls.querySelector('#stat-query').oninput=event=>{
       filter.q=event.target.value;
       clearTimeout(pending);
@@ -1054,7 +1089,7 @@ function renderStats(box,embedded=''){
     const key=event.target.dataset.statFilter;
     if(!key)return;
     filter[key]=event.target.value;
-    if(key==='village'&&mode==='area')filter.choice='';
+    if(key==='village'&&['school','area'].includes(mode))filter.choice='';
     load();
   };
   let latest=0;
@@ -1132,6 +1167,12 @@ function renderStats(box,embedded=''){
           (showUnknown?'<p class="muted">출석자 중 성별 정보가 없는 '+total.unknown+'명은 성별 미기재로 표시합니다.</p>':'');
       }else if(mode==='trend'){
         renderTrend(result,payload);
+      }else if(['school','area'].includes(mode)&&payload.summary){
+        filter.choice=payload.selected;
+        controls.querySelector('[data-stat-filter="choice"]')?.closest('label').remove();
+        controls.querySelector('#stat-query').closest('label').insertAdjacentHTML('beforebegin',statSelect(mode==='school'?'학교':'동·읍·면','choice',
+          [['','전체'],...payload.summary.map(group=>[group.key,group.name+' · '+group.total+'명'])],filter.choice||''));
+        renderCategoryStatistics(result,payload,mode,choice=>{filter.choice=choice;load();});
       }else{
         if(['school','area'].includes(mode)){
           controls.querySelector('[data-stat-filter="choice"]')?.closest('label').remove();
